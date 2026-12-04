@@ -2,7 +2,7 @@
 
 一只戴着小圆帽的白鹈鹕沿着海滨公路骑自行车的纯单文件交互式 SVG 动画（零外部依赖）。
 
-- **在线预览**：https://strong-cuchufli-315f3f.netlify.app
+- **在线预览（自动同步 `main` 分支）**：https://easonko.github.io/pelican-bicycle/
 - **本地运行**：直接双击打开 `index.html`
 
 ## 特性
