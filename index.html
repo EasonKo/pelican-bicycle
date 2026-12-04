@@ -126,11 +126,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <path d="m434 332-9-25m176 9-6-18q-4-13 8-16h19" fill="none" stroke="#b9cdca" stroke-width="6" stroke-linecap="round"/>
   <path d="M404 304q14-4 33-1l15 1q8 4-1 8l-34 2q-11-1-13-10Z" fill="#283a44"/>
   <path d="M608 282h18" stroke="#35424a" stroke-width="8" stroke-linecap="round"/>
-  <path d="M620 275a6 6 0 0 1 12 0Z" fill="#ffdc86" stroke="#735845" stroke-width="1.5"/>
+  <g id="bikeBell" style="cursor:pointer"><title>点按车铃</title><circle cx="626" cy="274" r="18" fill="transparent"/><path d="M620 275a6 6 0 0 1 12 0Z" fill="#ffdc86" stroke="#735845" stroke-width="1.5"/></g>
   <path d="M613 318l265 36v69L613 327Z" fill="url(#beam)" class="theme" style="opacity:var(--night)"/>
   <rect x="602" y="315" width="16" height="13" rx="4" fill="#344956"/><path d="M615 318v7" class="theme" stroke="var(--glint)" stroke-width="3" stroke-linecap="round"/>
 </g>
-<g id="bird" stroke="#617a81" stroke-width="2.2" stroke-linejoin="round">
+<g id="bird" style="cursor:pointer" stroke="#617a81" stroke-width="2.2" stroke-linejoin="round">
   <g id="tail">
     <path d="M427 279q-45 0-82-19 5 18 30 33-15-1-28-5 20 25 71 28Z" fill="#d4e0db"/>
     <path d="M364 276q20 15 44 19m-36 2q13 7 32 10" fill="none" stroke="#a1b4b6" stroke-width="1.5"/>
@@ -191,7 +191,7 @@ const elements = {};
 for (const id of [
   'clouds', 'ridges', 'scenery', 'ripples', 'dashes', 'rearWheel', 'frontWheel',
   'bird', 'head', 'tail', 'wing', 'wingLines', 'throat', 'throatLine', 'mouth', 'lowerBill',
-  'upperBill', 'brim', 'blink', 'fish', 'ring', 'note', 'speed', 'rate', 'bell'
+  'upperBill', 'brim', 'blink', 'fish', 'ring', 'note', 'speed', 'rate', 'bell', 'bikeBell'
 ]) elements[id] = byId(id);
 
 const tau = 2 * Math.PI;
@@ -257,7 +257,8 @@ let pouch = 0;
 let pouchVelocity = 0;
 let previousTime;
 let callAt = -Infinity;
-let audio;
+let audioCtx;
+let bellWavUrl;
 
 elements.speed.addEventListener('input', () => {
   targetSpeed = Number(elements.speed.value);
@@ -273,29 +274,157 @@ for (const button of document.querySelectorAll('[data-mode]')) {
   });
 }
 
-async function playBell() {
-  const Audio = window.AudioContext || window.webkitAudioContext;
-  if (!Audio) return;
-  audio ??= new Audio();
-  if (audio.state !== 'running') await audio.resume();
-  const start = audio.currentTime;
-  for (const [frequency, level, duration] of [[1380, .16, .66], [2260, .09, .38], [3290, .045, .24]]) {
-    const tone = audio.createOscillator();
-    const envelope = audio.createGain();
-    tone.frequency.value = frequency;
-    envelope.gain.setValueAtTime(.0001, start);
-    envelope.gain.exponentialRampToValueAtTime(level, start + .008);
-    envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
-    tone.connect(envelope).connect(audio.destination);
-    tone.start(start);
-    tone.stop(start + duration + .02);
+function buildBellWavUrl() {
+  if (bellWavUrl) return bellWavUrl;
+  const sampleRate = 22050;
+  const duration = 0.95;
+  const numSamples = Math.floor(sampleRate * duration);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sample = 0;
+    // Double-ring metallic bicycle bell at t=0 and t=0.14s
+    for (const hit of [0, 0.14]) {
+      const dt = t - hit;
+      if (dt >= 0) {
+        const attack = Math.min(1, dt / 0.004);
+        sample += attack * (
+          0.42 * Math.exp(-dt * 6.5) * Math.sin(tau * 1568 * dt) +
+          0.26 * Math.exp(-dt * 9.5) * Math.sin(tau * 2794 * dt) +
+          0.14 * Math.exp(-dt * 14) * Math.sin(tau * 4186 * dt)
+        );
+      }
+    }
+    // Playful short pelican honk from t=0.22s to 0.56s
+    const ht = t - 0.22;
+    if (ht >= 0 && ht < 0.34) {
+      const env = Math.sin(Math.PI * ht / 0.34);
+      const freq = 350 + 115 * Math.sin(Math.PI * ht / 0.34);
+      const phase = tau * freq * ht;
+      sample += 0.22 * env * (Math.sin(phase) + 0.45 * Math.sin(2 * phase) + 0.2 * Math.sin(3 * phase));
+    }
+    const clamped = clamp(sample * 0.85, -1, 1);
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+  bellWavUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+  return bellWavUrl;
+}
+
+function playBellWavFallback() {
+  try {
+    const el = new window.Audio(buildBellWavUrl());
+    el.volume = 0.9;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+
+function scheduleWebAudioBell(ctx) {
+  const now = ctx.currentTime + 0.005;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0.65, now);
+  master.connect(ctx.destination);
+
+  // Double-ding bicycle bell
+  for (const offset of [0, 0.14]) {
+    const start = now + offset;
+    for (const [frequency, level, duration] of [[1568, 0.48, 0.72], [2794, 0.3, 0.48], [4186, 0.16, 0.3]]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(frequency, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + duration + 0.03);
+    }
+  }
+
+  // Short pelican honk / squawk
+  const honkStart = now + 0.22;
+  const honkOsc = ctx.createOscillator();
+  const honkFilter = ctx.createBiquadFilter();
+  const honkGain = ctx.createGain();
+  honkOsc.type = 'sawtooth';
+  honkOsc.frequency.setValueAtTime(340, honkStart);
+  honkOsc.frequency.exponentialRampToValueAtTime(470, honkStart + 0.13);
+  honkOsc.frequency.exponentialRampToValueAtTime(290, honkStart + 0.34);
+  honkFilter.type = 'bandpass';
+  honkFilter.frequency.setValueAtTime(880, honkStart);
+  honkFilter.Q.setValueAtTime(2.4, honkStart);
+  honkGain.gain.setValueAtTime(0.0001, honkStart);
+  honkGain.gain.linearRampToValueAtTime(0.26, honkStart + 0.04);
+  honkGain.gain.exponentialRampToValueAtTime(0.0001, honkStart + 0.35);
+  honkOsc.connect(honkFilter);
+  honkFilter.connect(honkGain);
+  honkGain.connect(master);
+  honkOsc.start(honkStart);
+  honkOsc.stop(honkStart + 0.38);
+}
+
+function unlockAudio() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    audioCtx ??= new AudioCtx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  } catch {}
+}
+
+window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+
+function playBell() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    playBellWavFallback();
+    return;
+  }
+  try {
+    audioCtx ??= new AudioCtx();
+    if (audioCtx.state === 'running') {
+      scheduleWebAudioBell(audioCtx);
+      return;
+    }
+    // Kick off Web Audio unlock for subsequent clicks, and play WAV synchronously inside this user gesture
+    const resumePromise = audioCtx.resume();
+    if (resumePromise && typeof resumePromise.catch === 'function') {
+      resumePromise.catch(() => {});
+    }
+    playBellWavFallback();
+  } catch {
+    playBellWavFallback();
   }
 }
 
-elements.bell.addEventListener('click', () => {
+function triggerBell() {
   callAt = performance.now() / 1000;
-  playBell().catch(() => {});
-});
+  playBell();
+}
+
+elements.bell.addEventListener('click', triggerBell);
+elements.bikeBell.addEventListener('click', triggerBell);
+elements.bird.addEventListener('click', triggerBell);
 
 function drawCall(time, bob, tipX, tipY) {
   const flight = (time - .16) / .85;
